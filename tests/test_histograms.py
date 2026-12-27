@@ -1,12 +1,20 @@
 import hist
+import matplotlib.pyplot as plt
 import numpy as np
+import pytest
 
 from hepkit.histograms import (
-    _process_weight,
     axis_from_var,
+    hist1d_from_var,
+    hist_nd_from_vars,
     histogram_from_axes,
+    multi_hist1d_comparison,
+    plot_hist1d,
+    plot_hist1d_comparison,
+    plot_hist1d_filled,
     quick_hist1d,
 )
+from hepkit.histograms.building import _process_weight
 from hepkit.variables import Var
 
 
@@ -72,3 +80,79 @@ def test_quick_hist1d():
     assert axes[0].edges[-1] == 4
     assert axes[0].label == "L"
     assert axes[0].name == "h"
+
+
+@pytest.fixture
+def ax():
+    fig, ax = plt.subplots()
+    yield ax
+    plt.close("all")
+
+
+def test_axis_from_var_three_edges():
+    """Three explicit edges are not (n_bins, min, max)."""
+    axis = axis_from_var(Var(name="x", input_branches="x", binning=[0, 1, 5]))
+    np.testing.assert_array_equal(axis.edges, [0, 1, 5])
+
+
+@pytest.mark.parametrize("discrete", [True, False])
+def test_out_of_range_entries_are_kept(discrete):
+    var = Var(name="x", input_branches="x", binning=(3, 0, 3), x_discrete=discrete)
+    data = {"x": np.array([-1, 0, 1, 2, 3, 4])}
+    h = hist1d_from_var(var, data)
+    np.testing.assert_array_equal(h.values(flow=True), [1, 1, 1, 1, 2])
+    h = hist1d_from_var(var, data, underflow=False, overflow=False)
+    assert h.values(flow=True).size == 3
+
+
+def test_hist_nd_from_vars_weighted():
+    data = {"x": np.array([0.5, 1.5]), "y": np.array([1.5, 0.5]), "w": [2.0, 3.0]}
+    variables = [Var(name=n, input_branches=n, binning=(2, 0, 2)) for n in "xy"]
+    h = hist_nd_from_vars(variables, data, "xy", weight="w")
+    np.testing.assert_array_equal(h.values(), [[0, 2], [3, 0]])
+    np.testing.assert_array_equal(h.variances(), [[0, 4], [9, 0]])
+
+
+def test_quick_hist1d_identical_values():
+    assert quick_hist1d(np.ones(5), "x", "x").values().sum() == 5
+
+
+def test_stats_box(ax):
+    h = quick_hist1d(np.array([1, 2, 2, 3]), "x", "x", bins=3, range_=(0.5, 3.5))
+    plot_hist1d(ax, h, show_stats=True)
+    assert ax.texts[0].get_text() == "Entries: 4\nMean: 2.000\nStd: 0.707"
+
+
+def test_empty_histogram_warns(ax):
+    with pytest.warns(UserWarning, match="empty"):
+        plot_hist1d(ax, quick_hist1d(np.array([]), "x", "x", range_=(0, 1)))
+
+
+def test_log_scale_shows_small_densities(ax):
+    """Densities of variables with a wide range are often far below 0.1."""
+    h = quick_hist1d(np.random.default_rng(0).exponential(1e4, 1000), "x", "x")
+    plot_hist1d_comparison([h, h], ["a", "b"], ax, logy=True)
+    bottom, top = ax.get_ylim()
+    density = h.density()
+    assert 0 < bottom <= density[density > 0].min()
+    assert top >= density.max()
+
+
+def test_plot_hist1d_filled(ax):
+    plot_hist1d_filled(ax, quick_hist1d(np.arange(5), "x", "x"))
+
+
+def test_comparison_errors_are_raised(ax):
+    h = quick_hist1d(np.arange(5), "x", "x")
+    with pytest.raises(AttributeError):
+        plot_hist1d_comparison([h, "not a histogram"], ["a", "b"], ax)
+    with pytest.raises(ValueError, match="same length"):
+        plot_hist1d_comparison([h], ["a", "b"], ax)
+
+
+def test_multi_hist1d_comparison_defaults(ax):
+    hists = {key: quick_hist1d(np.arange(5), key, key) for key in "abcd"}
+    fig, axes = multi_hist1d_comparison([hists, hists], ["Signal", "Background"])
+    assert len(axes) == 4
+    legend = fig.legends[0].get_window_extent()
+    assert all(not axis.get_window_extent().overlaps(legend) for axis in axes)

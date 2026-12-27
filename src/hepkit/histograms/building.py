@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from typing import Any
 
 import hist
@@ -7,98 +8,55 @@ from hist import Hist
 from ..variables import Var, arrays_from_vars
 
 
-def axis_from_var(var: Var, **kwargs) -> hist.axis.AxesMixin:
+def axis_from_var(
+    var: Var, underflow: bool = True, overflow: bool = True
+) -> hist.axis.Regular | hist.axis.Variable | hist.axis.Integer:
     """
     Create a histogram axis from a Var object.
 
     Args:
-        var: Variable object with attributes:
-            - x_min, x_max: Range of the axis
-            - n_bins: Number of bins
-            - label: Axis label
+        var: Variable defining the binning, name and label of the axis. Discrete variables get
+            one bin per integer from x_min up to, but not including, x_max.
+        underflow: Count entries below the range in an underflow bin instead of dropping them
+        overflow: Count entries above the range (and NaN) in an overflow bin instead of
+            dropping them
 
     Returns:
         Hist axis object configured with the variable's properties
 
     Raises:
-        AttributeError: If required attributes are missing
-        ValueError: If variable configuration is invalid
+        ValueError: If the variable range is invalid
     """
-
-    if not hasattr(var, "x_min") or not hasattr(var, "x_max"):
-        raise AttributeError("Variable must have 'x_min' and 'x_max' attributes")
-
     if var.x_min >= var.x_max:
         raise ValueError(f"Invalid variable range: x_min={var.x_min}, x_max={var.x_max}")
 
-    if not hasattr(var, "x_discrete"):
-        raise AttributeError("Variable must have 'x_discrete' attribute")
-
-    underflow = kwargs.get("underflow", False)
-    overflow = kwargs.get("overflow", False)
-
+    options = {
+        "name": var.name,
+        "label": var.label,
+        "underflow": underflow,
+        "overflow": overflow,
+    }
     if var.x_discrete:
-        axis = hist.axis.Integer(
-            int(var.x_min),
-            int(var.x_max),
-            name=var.name,
-            label=var.label,
-            underflow=underflow,
-            overflow=overflow,
-        )
-        return axis
-
-    if not hasattr(var, "n_bins"):
-        raise AttributeError("Non discrete variable must have 'n_bins' attribute")
-
-    if hasattr(var, "binning") and len(var.binning) != 3:
-        if not hasattr(var, "bin_edges"):
-            raise AttributeError("Variable must have 'bin_edges' attribute for variable binning")
-        axis = hist.axis.Variable(
-            var.bin_edges,
-            name=var.name,
-            label=var.label,
-            underflow=underflow,
-            overflow=overflow,
-        )
-        return axis
-
-    axis = hist.axis.Regular(
-        var.n_bins,
-        var.x_min,
-        var.x_max,
-        name=var.name,
-        label=var.label,
-        underflow=underflow,
-        overflow=overflow,
-    )
-
-    return axis
+        return hist.axis.Integer(int(var.x_min), int(var.x_max), **options)
+    if var.even_binning:
+        return hist.axis.Regular(var.n_bins, var.x_min, var.x_max, **options)
+    return hist.axis.Variable(var.bin_edges, **options)
 
 
 def histogram_from_axes(
-    axes: list[hist.axis.AxesMixin],
+    axes: Sequence[hist.axis.AxesMixin],
     name: str,
     storage: hist.storage.Storage | None = None,
-):
+) -> Hist:
     """
-    Create a histogram from a list of axes.
+    Create an empty histogram from a list of axes.
 
     Args:
-        axes: List of hist.axis.AxesMixin objects to define the histogram axes
+        axes: Axes of the histogram
         name: Name identifier for the histogram
         storage: Optional storage type for the histogram (default: hist.storage.Weight())
-
-    Returns:
-        Empty histogram object
     """
-    if storage is None:
-        storage = hist.storage.Weight()
-
-    h = Hist(*axes, storage=storage)
-    h.name = name
-
-    return h
+    return Hist(*axes, storage=storage or hist.storage.Weight(), name=name)
 
 
 def hist1d_from_var(
@@ -111,54 +69,19 @@ def hist1d_from_var(
     Create and fill a 1D histogram from a Var object.
 
     Args:
-        var: Variable object with required attributes
-        arr: Dictionary-like object containing branch data
+        var: Variable to histogram
+        data: Dictionary-like object containing branch data
         weight: Optional weights (branch name or array)
-        **kwargs: Additional configuration passed to axis creation
+        **kwargs: Additional configuration passed to axis_from_var
 
     Returns:
         Filled 1D histogram
-
-    Raises:
-        AttributeError: If required variable attributes are missing
-        ValueError: If variable configuration is invalid
     """
-    # Create axis from variable
-    axis = axis_from_var(var, **kwargs)
-
-    # Create empty histogram
-    histogram = histogram_from_axes([axis], var.name)
-
-    # Pre-filter data to only needed columns for performance
-    if hasattr(data, "columns"):  # pandas DataFrame
-        needed_cols = set(var.input_branches)
-        if isinstance(weight, str):
-            needed_cols.add(weight)
-        if needed_cols:
-            data_filtered = data[list(needed_cols)]
-        else:
-            data_filtered = data
-    else:
-        # For dict-like objects, keep as-is
-        data_filtered = data
-
-    # Get data using Var's functionality
-    array = var.compute_array(data_filtered)
-
-    # Handle weights
-    weight_array = _process_weight(weight, data_filtered)
-
-    # Fill histogram
-    try:
-        histogram.fill(array, weight=weight_array)
-    except Exception as e:
-        raise RuntimeError(f"Error filling histogram for variable '{var.name}': {e}") from e
-
-    return histogram
+    return hist_nd_from_vars([var], data, var.name, weight, **kwargs)
 
 
 def hist_nd_from_vars(
-    variables: list[Var],
+    variables: Sequence[Var],
     data: Any,
     name: str,
     weight: str | np.ndarray | None = None,
@@ -168,11 +91,11 @@ def hist_nd_from_vars(
     Create and fill an N-dimensional histogram from multiple Var objects.
 
     Args:
-        variables: List of Var objects (one per dimension)
-        arr: Dictionary-like object containing branch data
+        variables: Var objects (one per dimension)
+        data: Dictionary-like object containing branch data
         name: Name for the histogram
-        weight: Optional weights
-        **kwargs: Additional configuration for axes
+        weight: Optional weights (branch name or array)
+        **kwargs: Additional configuration passed to axis_from_var
 
     Returns:
         Filled N-dimensional histogram
@@ -180,62 +103,18 @@ def hist_nd_from_vars(
     if not variables:
         raise ValueError("At least one variable must be provided")
 
-    # Create axes from variables
-    axes = [axis_from_var(var, **kwargs) for var in variables]
-
-    # Create empty histogram
-    histogram = histogram_from_axes(axes, name)
-
-    # Pre-filter data to only needed columns for performance
-    if hasattr(data, "columns"):  # pandas DataFrame
-        needed_cols = set()
-        for var in variables:
-            needed_cols.update(var.input_branches)
-        if isinstance(weight, str):
-            needed_cols.add(weight)
-        if needed_cols:
-            data_filtered = data[list(needed_cols)]
-        else:
-            data_filtered = data
-    else:
-        # For dict-like objects, keep as-is
-        data_filtered = data
-
-    # Get data from all variables
-    arrays = arrays_from_vars(variables, data_filtered)
-
-    # Handle weights
-    weight_array = _process_weight(weight, data_filtered)
-
-    # Fill histogram
-    try:
-        histogram.fill(*arrays, weight=weight_array)
-    except Exception as e:
-        raise RuntimeError(f"Error filling {len(variables)}D histogram: {e}") from e
-
+    histogram = histogram_from_axes([axis_from_var(var, **kwargs) for var in variables], name)
+    histogram.fill(*arrays_from_vars(list(variables), data), weight=_process_weight(weight, data))
     return histogram
 
 
-def _process_weight(weight: str | np.ndarray | None, arr: Any) -> np.ndarray | None:
-    """
-    Process weight parameter into a weight array.
-
-    Args:
-        weight: Weight specification (branch name or array)
-        arr: Dictionary containing branch data
-
-    Returns:
-        Weight array or None
-    """
-    if weight is None:
-        return None
-
+def _process_weight(weight: str | np.ndarray | None, data: Any) -> np.ndarray | None:
+    """Get the weight array from a branch name or array."""
     if isinstance(weight, str):
-        if weight not in arr:
-            raise ValueError(f"Weight branch '{weight}' not found in array")
-        return arr[weight]
-    else:
-        return weight
+        if weight not in data:
+            raise ValueError(f"Weight branch '{weight}' not found in data")
+        weight = data[weight]
+    return None if weight is None else np.asarray(weight)
 
 
 def quick_hist1d(
@@ -245,48 +124,33 @@ def quick_hist1d(
     bins: int = 50,
     range_: tuple[float, float] | None = None,
     weight: np.ndarray | None = None,
-    **kwargs,
+    underflow: bool = True,
+    overflow: bool = True,
 ) -> Hist:
     """
     Quick histogram creation with automatic range detection.
 
     Args:
-        arr: Dictionary-like object containing branch data
-        branch: Branch name to histogram
+        array: Data to histogram
+        name: Name of the histogram and its axis
+        label: Axis label
         bins: Number of bins (default: 50)
-        range_: Optional range tuple, auto-detected if None
+        range_: Optional range tuple. By default it covers all the finite data.
         weight: Optional weights
-        **kwargs: Additional configuration
+        underflow, overflow: Count out-of-range entries instead of dropping them
     """
-
-    # Auto-detect range if not provided
+    array = np.asarray(array)
     if range_ is None:
-        if len(array) == 0:
+        finite = array[np.isfinite(array)]
+        if len(finite) == 0:
             raise ValueError("Cannot auto-detect range for empty data")
-        range_ = (float(np.min(array)), float(np.max(array)))
-        # Add small padding
-        padding = (range_[1] - range_[0]) * 0.05
-        range_ = (range_[0] - padding, range_[1] + padding)
-
-    underflow = kwargs.get("underflow", False)
-    overflow = kwargs.get("overflow", False)
+        low, high = float(finite.min()), float(finite.max())
+        padding = (high - low) * 0.05 or 0.5  # Identical values still need a finite range
+        range_ = (low - padding, high + padding)
 
     axis = hist.axis.Regular(
-        bins,
-        range_[0],
-        range_[1],
-        name=name,
-        label=label,
-        underflow=underflow,
-        overflow=overflow,
+        bins, *range_, name=name, label=label, underflow=underflow, overflow=overflow
     )
-
-    histogram = histogram_from_axes([axis], name, storage=hist.storage.Weight())
-
-    # Fill histogram
-    try:
-        histogram.fill(array, weight=weight)
-    except Exception as e:
-        raise RuntimeError(f"Error filling histogram '{name}': {e}") from e
-
+    histogram = histogram_from_axes([axis], name)
+    histogram.fill(array, weight=_process_weight(weight, None))
     return histogram

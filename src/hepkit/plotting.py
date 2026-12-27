@@ -2,11 +2,17 @@
 General plotting utilities, styles, and figure management.
 """
 
-import os
+import logging
+import math
 from collections.abc import Generator
 from contextlib import contextmanager
+from itertools import cycle, islice
+from pathlib import Path
 
 import matplotlib.pyplot as plt
+from matplotlib.colors import to_hex
+
+logger = logging.getLogger(__name__)
 
 # FIGURE MANAGEMENT UTILITIES
 
@@ -19,9 +25,13 @@ def figure_context(
     save: bool = True,
     format: str = "png",
     dpi: int = 300,
+    folder: str | Path = ".",
+    close: bool | None = None,
 ) -> Generator[tuple[plt.Figure, plt.Axes], None, None]:
     """
     Context manager for creating and saving figures.
+
+    Nothing is saved if the code inside the context raises an exception.
 
     Args:
         name: Figure name (used for filename)
@@ -30,21 +40,28 @@ def figure_context(
         save: Whether to save the figure
         format: File format for saving
         dpi: Resolution for raster formats
+        folder: Output folder, created if needed
+        close: Whether to close the figure on exit. By default it is closed if it was saved.
     """
+    if close is None:
+        close = save
+
     fig, ax = plt.subplots(figsize=figsize)
     fig.subplots_adjust(bottom=0.15, left=0.18, right=0.95, top=0.95)
 
     try:
         yield fig, ax
-    finally:
         if save:
-            save_figure(fig, name, prefix=prefix, format=format, dpi=dpi)
+            save_figure(fig, name, folder=folder, prefix=prefix, format=format, dpi=dpi)
+    finally:
+        if close:
+            plt.close(fig)
 
 
 def save_figure(
     fig: plt.Figure,
     name: str,
-    folder: str = ".",
+    folder: str | Path = ".",
     prefix: str = "",
     format: str = "pdf",
     dpi: int = 300,
@@ -52,7 +69,7 @@ def save_figure(
     bbox_inches: str = "tight",
 ) -> str:
     """
-    Save figure with proper formatting.
+    Save figure with proper formatting, creating the output folder if needed.
 
     Returns:
         Path to saved file
@@ -60,42 +77,12 @@ def save_figure(
     if tight_layout:
         fig.tight_layout()
 
-    filename = f"{prefix}{name}.{format}"
-    path = os.path.join(folder, filename)
-
-    print(f"Saving figure: {path}")
+    path = Path(folder) / f"{prefix}{name}.{format}"
+    path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, format=format, dpi=dpi, bbox_inches=bbox_inches)
+    logger.info("Saved figure: %s", path)
 
-    return path
-
-
-# Backward compatibility - keep old function names
-def plot(name, prefix, figsize=(3.5, 2.7)):
-    """Deprecated: Use figure_context instead."""
-    import warnings
-
-    warnings.warn(
-        "plot() is deprecated, use figure_context() instead",
-        DeprecationWarning,
-        stacklevel=2,
-    )
-    return figure_context(name, prefix, figsize)
-
-
-def save_fig(fig_id, folder, tight_layout=True, fig_extension="jpg", resolution=300):
-    """Deprecated: Use save_figure instead."""
-    import warnings
-
-    warnings.warn(
-        "save_fig() is deprecated, use save_figure() instead",
-        DeprecationWarning,
-        stacklevel=2,
-    )
-
-    fig = plt.gcf()  # Get current figure
-    save_figure(
-        fig, fig_id, folder, format=fig_extension, dpi=resolution, tight_layout=tight_layout
-    )
+    return str(path)
 
 
 # LAYOUT AND SUBPLOT UTILITIES
@@ -115,8 +102,6 @@ def create_multiplot_layout(
     Returns:
         Figure and list of axes
     """
-    import math
-
     if n_plots <= max_cols:
         nrows, ncols = 1, n_plots
     else:
@@ -124,19 +109,12 @@ def create_multiplot_layout(
         nrows = math.ceil(n_plots / ncols)
 
     figsize = (ncols * figsize_per_plot[0], nrows * figsize_per_plot[1])
-    fig, axes = plt.subplots(nrows, ncols, figsize=figsize)
-
-    # Ensure axes is always a list
-    if n_plots == 1:
-        axes = [axes]
-    elif nrows == 1 or ncols == 1:
-        axes = axes.flatten()
-    else:
-        axes = axes.flatten()
+    fig, axes = plt.subplots(nrows, ncols, figsize=figsize, squeeze=False)
+    axes = list(axes.flat)
 
     # Hide unused axes
-    for i in range(n_plots, len(axes)):
-        axes[i].set_visible(False)
+    for ax in axes[n_plots:]:
+        ax.set_visible(False)
 
     return fig, axes[:n_plots]
 
@@ -146,8 +124,9 @@ def get_color_palette(name: str = "default", n_colors: int = 6) -> list[str]:
     Get predefined color palettes.
 
     Args:
-        name: Palette name ("default", "physics", "colorblind", etc.)
-        n_colors: Number of colors needed
+        name: Palette name ("default", "physics" or "colorblind")
+        n_colors: Number of colors needed. Longer palettes are completed with the "tab10" colors,
+            and repeat after that.
 
     Returns:
         List of color strings
@@ -158,17 +137,14 @@ def get_color_palette(name: str = "default", n_colors: int = 6) -> list[str]:
         "colorblind": ["#E69F00", "#56B4E9", "#009E73", "#F0E442", "#0072B2", "#D55E00"],
     }
 
-    palette = palettes.get(name, palettes["default"])
+    if name not in palettes:
+        raise ValueError(f"Unknown palette: {name}. Choose from: {', '.join(palettes)}")
 
-    # Extend palette if needed
-    if n_colors > len(palette):
-        # Use matplotlib colormap to extend
-        import matplotlib.cm as cm
+    palette = palettes[name]
+    extra = [to_hex(c) for c in plt.get_cmap("tab10").colors]
+    palette += [color for color in extra if color not in palette]
 
-        cmap = cm.get_cmap("tab10")
-        palette.extend([cmap(i) for i in range(len(palette), n_colors)])
-
-    return palette[:n_colors]
+    return list(islice(cycle(palette), n_colors))
 
 
 # STYLE AND LABEL UTILITIES
@@ -216,60 +192,62 @@ def add_experiment_label(
     )
 
 
-def set_lhcb_style(grid=True, size=16, usetex=False):
+_COMMON_STYLE = {
+    "xtick.major.width": 1,
+    "ytick.major.width": 1,
+    "xtick.major.size": 6,
+    "ytick.major.size": 6,
+    "xtick.minor.size": 3,
+    "ytick.minor.size": 3,
+    "xtick.direction": "in",
+    "ytick.direction": "in",
+    "xtick.minor.visible": True,
+    "ytick.minor.visible": True,
+    "xtick.bottom": True,
+    "xtick.top": True,
+    "ytick.left": True,
+    "ytick.right": True,
+}
+
+
+def set_lhcb_style(grid: bool = True, size: float = 16, usetex: bool = False) -> None:
     """
     Set matplotlib plotting style close to "official" LHCb style
     (serif fonts, tick sizes and location, etc.)
     """
-    plt.rc("font", family="serif", size=size)
-    plt.rc("text", usetex=usetex)
-    plt.rcParams["axes.linewidth"] = 1.3
-    plt.rcParams["axes.grid"] = grid
-    plt.rcParams["grid.alpha"] = 0.3
-    plt.rcParams["axes.axisbelow"] = False
-    plt.rcParams["xtick.major.width"] = 1
-    plt.rcParams["ytick.major.width"] = 1
-    plt.rcParams["xtick.minor.width"] = 1
-    plt.rcParams["ytick.minor.width"] = 1
-    plt.rcParams["xtick.major.size"] = 6
-    plt.rcParams["ytick.major.size"] = 6
-    plt.rcParams["xtick.minor.size"] = 3
-    plt.rcParams["ytick.minor.size"] = 3
-    plt.rcParams["xtick.direction"] = "in"
-    plt.rcParams["ytick.direction"] = "in"
-    plt.rcParams["xtick.minor.visible"] = True
-    plt.rcParams["ytick.minor.visible"] = True
-    plt.rcParams["xtick.bottom"] = True
-    plt.rcParams["xtick.top"] = True
-    plt.rcParams["ytick.left"] = True
-    plt.rcParams["ytick.right"] = True
+    plt.rcParams.update(
+        _COMMON_STYLE
+        | {
+            "font.family": "serif",
+            "font.size": size,
+            "text.usetex": usetex,
+            "axes.linewidth": 1.3,
+            "axes.grid": grid,
+            "axes.axisbelow": False,
+            "grid.alpha": 0.3,
+            "xtick.minor.width": 1,
+            "ytick.minor.width": 1,
+        }
+    )
 
 
-def set_cms_style(grid=False, size=14, usetex=False):
+def set_cms_style(grid: bool = False, size: float = 14, usetex: bool = False) -> None:
     """Set CMS-like plotting style."""
-    plt.rc("font", family="sans-serif", size=size)
-    plt.rc("text", usetex=usetex)
-    plt.rcParams["axes.linewidth"] = 1.2
-    plt.rcParams["axes.grid"] = grid
-    plt.rcParams["grid.alpha"] = 0.2
-    plt.rcParams["axes.axisbelow"] = True
-    plt.rcParams["xtick.major.width"] = 1
-    plt.rcParams["ytick.major.width"] = 1
-    plt.rcParams["xtick.minor.width"] = 0.8
-    plt.rcParams["ytick.minor.width"] = 0.8
-    plt.rcParams["xtick.major.size"] = 6
-    plt.rcParams["ytick.major.size"] = 6
-    plt.rcParams["xtick.minor.size"] = 3
-    plt.rcParams["ytick.minor.size"] = 3
-    plt.rcParams["xtick.direction"] = "in"
-    plt.rcParams["ytick.direction"] = "in"
-    plt.rcParams["xtick.minor.visible"] = True
-    plt.rcParams["ytick.minor.visible"] = True
-    plt.rcParams["xtick.bottom"] = True
-    plt.rcParams["xtick.top"] = True
-    plt.rcParams["ytick.left"] = True
-    plt.rcParams["ytick.right"] = True
-    plt.rcParams["legend.frameon"] = False
-    plt.rcParams["legend.fontsize"] = size - 2
-    plt.rcParams["axes.labelsize"] = size
-    plt.rcParams["axes.titlesize"] = size + 2
+    plt.rcParams.update(
+        _COMMON_STYLE
+        | {
+            "font.family": "sans-serif",
+            "font.size": size,
+            "text.usetex": usetex,
+            "axes.linewidth": 1.2,
+            "axes.grid": grid,
+            "axes.axisbelow": True,
+            "axes.labelsize": size,
+            "axes.titlesize": size + 2,
+            "grid.alpha": 0.2,
+            "xtick.minor.width": 0.8,
+            "ytick.minor.width": 0.8,
+            "legend.frameon": False,
+            "legend.fontsize": size - 2,
+        }
+    )
