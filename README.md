@@ -132,10 +132,10 @@ in N-dimensional bins of the variables, and can be applied to other samples.
 ```python
 from hepkit.reweighting import HistReweighter, effective_sample_size
 
-wide_eta = Var(name="eta", input_branches="lep1_eta", binning=(6, 1.5, 4.5))
-control_data = toy_data(5000, 50)
+pt = Var(name="lep1_pt", input_branches="lep1_pt", binning=[5, 20, 40, 70, 120, 200])
+control_data = apply_cuts(toy_data(5000, 50), cuts)  # Same selection as the simulation
 
-reweighter = HistReweighter(wide_eta).fit(sig_df, control_data)
+reweighter = HistReweighter(pt).fit(sig_df, control_data)
 weights = reweighter.predict_weights(sig_df)
 
 print(effective_sample_size(weights), "effective events out of", len(sig_df))
