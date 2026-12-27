@@ -12,9 +12,6 @@ pip install "hepkit @ git+https://github.com/rrabadan/hepkit.git@v0.3.0"
 
 Use `"hepkit[root] @ git+..."` to read and write ROOT files, which needs `uproot`.
 
-Since `v0.2.0`, events are assigned to train and test sets differently from `v0.1.x`. Stay on `v0.1.1` to
-reproduce existing trainings.
-
 ## Usage
 
 The examples below run one after the other, using this toy dataset:
