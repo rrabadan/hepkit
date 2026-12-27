@@ -1,39 +1,8 @@
 import numpy as np
 import pandas as pd
-from sklearn import set_config
 from sklearn.base import BaseEstimator, TransformerMixin
 
 from ..variables import Var
-
-# Ensure sklearn outputs DataFrames where applicable
-set_config(transform_output="pandas")
-
-
-def _apply_transforms(df: pd.DataFrame, inputvars: list[Var]) -> pd.DataFrame:
-    """
-    Helper function to apply transformations to input variables.
-
-    Parameters:
-    - df: DataFrame containing the raw data
-    - inputvars: List of variable objects with name, branch, and expression attributes
-
-    Returns:
-    - DataFrame with transformed features
-    """
-    features = [var.name for var in inputvars]
-    transforms = [var.expression for var in inputvars]
-    branches = [var.input_branches for var in inputvars]
-
-    transformed_data = {}
-    for feature, branch_list, transform in zip(features, branches, transforms, strict=False):
-        # Apply transform using the specified branches
-        if isinstance(transform, str):
-            # If transform is a string, apply identity function (return first branch)
-            transformed_data[feature] = df[branch_list[0]]
-        else:
-            transformed_data[feature] = transform(*(df[b] for b in branch_list))
-
-    return pd.DataFrame(transformed_data)
 
 
 class ColumnSelector(BaseEstimator, TransformerMixin):
@@ -65,7 +34,8 @@ class VarInputTransformer(BaseEstimator, TransformerMixin):
     A sklearn-compatible transformer for preparing input data using Var definitions.
 
     This transformer applies data transformations using provided Var definitions
-    and handles categorical variables.
+    and handles categorical variables. Rows with NaN in any feature are dropped, and the
+    index of the input is kept so that the remaining rows can be identified.
 
     Parameters
     ----------
@@ -83,7 +53,7 @@ class VarInputTransformer(BaseEstimator, TransformerMixin):
         cat_vars: list[str] | None = None,
         cat_as_int: bool = True,
     ):
-        self.vars = list(vars)
+        self.vars = vars
         self.cat_vars = cat_vars
         self.cat_as_int = cat_as_int
 
@@ -105,21 +75,12 @@ class VarInputTransformer(BaseEstimator, TransformerMixin):
         pd.DataFrame
             Transformed dataframe with features only
         """
-        # Apply transformations using hepkit utility
-        result_df = _apply_transforms(X, self.vars)
+        result = pd.DataFrame({var.name: var.evaluate(X) for var in self.vars}, index=X.index)
+        result = result.dropna()
 
-        # Handle categorical variables
-        if self.cat_vars is not None:
-            catdtype = int if self.cat_as_int else "category"
-            for col in self.cat_vars:
-                if col in result_df.columns:
-                    result_df[col] = result_df[col].astype(catdtype)
-
-        # Clean up any rows with NaN
-        result_df.dropna(inplace=True)
-        # Note: Keep original index for alignment in prepare_training_data
-
-        return result_df
+        cat_dtype = int if self.cat_as_int else "category"
+        cat_columns = [col for col in self.cat_vars or [] if col in result.columns]
+        return result.astype(dict.fromkeys(cat_columns, cat_dtype))
 
     def get_feature_names_out(self, input_features=None):
         """Return the feature names of the transformed output (sklearn convention)."""
@@ -146,8 +107,9 @@ def prepare_training_data(
         bkg_df: DataFrame containing the background data.
         sig_inputvars: List of input variables for the signal data.
         bkg_inputvars: List of input variables for the background data.
-        sig_weights: Array-like object containing the weights for the signal data.
-        bkg_weights: Array-like object containing the weights for the background data.
+        sig_weights: Weights for the signal data, one per row of sig_df.
+        bkg_weights: Weights for the background data, one per row of bkg_df. Signal and
+            background weights must be given together.
         id_columns: List of ID column names. If None, ID columns are not included in the output.
         cat_vars: List of categorical variable names.
         cat_as_int: If True, cast categorical vars as int; else as "category".
@@ -155,47 +117,31 @@ def prepare_training_data(
     Returns:
         DataFrame with features, labels, weights (if provided), and ID columns (if id_columns is not None).
     """
-    if id_columns is not None:
-        # Validate ID columns exist
-        missing_sig_cols = [col for col in id_columns if col not in sig_df.columns]
-        missing_bkg_cols = [col for col in id_columns if col not in bkg_df.columns]
-        if missing_sig_cols:
-            raise KeyError(f"ID columns missing from signal data: {missing_sig_cols}")
-        if missing_bkg_cols:
-            raise KeyError(f"ID columns missing from background data: {missing_bkg_cols}")
+    if (sig_weights is None) != (bkg_weights is None):
+        raise ValueError("Provide weights for both signal and background, or for neither")
 
-    # Use ModelInputTransformer for transformations (no ID handling here)
-    sig_transformer = VarInputTransformer(
-        vars=sig_inputvars, cat_vars=cat_vars, cat_as_int=cat_as_int
-    )
-    bkg_transformer = VarInputTransformer(
-        vars=bkg_inputvars, cat_vars=cat_vars, cat_as_int=cat_as_int
-    )
+    samples = []
+    for sample, df, input_vars, weights, label in (
+        ("signal", sig_df, sig_inputvars, sig_weights, 1),
+        ("background", bkg_df, bkg_inputvars, bkg_weights, 0),
+    ):
+        missing = [col for col in id_columns or [] if col not in df.columns]
+        if missing:
+            raise KeyError(f"ID columns missing from {sample} data: {missing}")
+        if weights is not None and len(weights) != len(df):
+            raise ValueError(f"Got {len(weights)} {sample} weights for {len(df)} rows")
 
-    sig_transformed = sig_transformer.fit_transform(sig_df)
-    bkg_transformed = bkg_transformer.fit_transform(bkg_df)
+        # With a clean index, the index after dropping rows gives their original position
+        df = df.reset_index(drop=True)
+        transformer = VarInputTransformer(input_vars, cat_vars=cat_vars, cat_as_int=cat_as_int)
+        transformed = transformer.fit_transform(df)
+        kept = transformed.index
 
-    # Add ID columns if provided
-    if id_columns is not None:
-        for col in id_columns:
-            sig_transformed[col] = sig_df.loc[sig_transformed.index, col].values
-            bkg_transformed[col] = bkg_df.loc[bkg_transformed.index, col].values
+        for col in id_columns or []:
+            transformed[col] = df.loc[kept, col]
+        if weights is not None:
+            transformed["weights"] = np.asarray(weights)[kept]
+        transformed["label"] = label
+        samples.append(transformed)
 
-    # Add weights if provided
-    if sig_weights is not None:
-        sig_transformed["weights"] = sig_weights[sig_transformed.index]
-    if bkg_weights is not None:
-        bkg_transformed["weights"] = bkg_weights[bkg_transformed.index]
-
-    # Add labels
-    sig_transformed["label"] = 1
-    bkg_transformed["label"] = 0
-
-    # Combine datasets
-    combined_data = pd.concat([sig_transformed, bkg_transformed], ignore_index=True)
-
-    # Remove rows with NaN values (additional safety)
-    combined_data.dropna(inplace=True)
-    combined_data.reset_index(drop=True, inplace=True)
-
-    return combined_data
+    return pd.concat(samples, ignore_index=True).dropna().reset_index(drop=True)

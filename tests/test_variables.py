@@ -130,3 +130,33 @@ def test_get_all_input_branches():
 
     branches = get_all_var_input_branches([v1, v2])
     assert sorted(branches) == ["a", "b", "c"]
+
+
+def test_input_branches_keep_order():
+    """The branch order defines the order of the expression arguments."""
+    var = Var(name="diff", expression=lambda a, b, c, d: a - b)
+    var.input_branches = ["zeta", "alpha", "mid", "beta"]
+    assert var.input_branches == ["zeta", "alpha", "mid", "beta"]
+
+
+@pytest.mark.parametrize("container", [dict, pd.DataFrame])
+def test_string_expressions(container):
+    data = container({"px": [3.0, 6.0], "py": [4.0, 8.0]})
+    pt = Var(name="pt", input_branches=["px", "py"], expression="sqrt(px**2 + py**2)")
+    assert pt.is_computed
+    np.testing.assert_allclose(pt.compute_array(data), [5.0, 10.0])
+
+    renamed = Var(name="p_y", input_branches=["px", "py"], expression="py")
+    assert not renamed.is_computed
+    np.testing.assert_array_equal(renamed.compute_array(data), [4.0, 8.0])
+
+
+def test_string_expression_with_undeclared_branch():
+    var = Var(name="x", input_branches="a", expression="a + b")
+    with pytest.raises(RuntimeError, match="'b' is not defined"):
+        var.compute_array({"a": np.ones(2), "b": np.ones(2)})
+
+
+def test_expression_acts_on_list_elements():
+    var = Var(name="sum", input_branches=["a", "b"], expression=lambda a, b: a + b)
+    np.testing.assert_array_equal(var.compute_array({"a": [10, 20], "b": [5, 15]}), [15, 35])
