@@ -7,7 +7,6 @@ import pandas as pd
 from hist import Hist
 
 from ..histograms import multi_hist1d_comparison
-from ..utils import is_collection
 from .evaluation import calculate_roc_curve
 
 
@@ -198,9 +197,9 @@ def plot_roc_auc(y_true, y_scores, labels=None, style="standard", fig_size=(8, 6
     xlabel, ylabel, title, no_skill = _ROC_STYLES[style]
 
     # Lists of arrays give one curve each, anything else is a single curve
-    if not is_collection(next(iter(y_scores))):
+    if np.ndim(next(iter(y_scores))) == 0:
         y_scores = [y_scores]
-    if not is_collection(next(iter(y_true))):
+    if np.ndim(next(iter(y_true))) == 0:
         y_true = [y_true] * len(y_scores)
     if labels is None:
         labels = [f"Model {i + 1}" for i in range(len(y_scores))] if len(y_scores) > 1 else [None]
