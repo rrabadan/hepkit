@@ -130,7 +130,7 @@ def plot_train_test_response(
         if sample == "train":
             ax.hist(
                 values,
-                bins=edges,
+                bins=list(edges),
                 color=color,
                 alpha=0.5,
                 histtype="stepfilled",

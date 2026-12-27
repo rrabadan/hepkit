@@ -136,18 +136,18 @@ def multi_hist1d_comparison(
         )
         if subplot_titles:
             ax.set_title(key.replace("_", " ").title(), fontsize=10, pad=10)
-        if shared_legend and ax.get_legend():
-            ax.get_legend().remove()
+        if shared_legend and (legend := ax.get_legend()):
+            legend.remove()
 
     if tight_layout:
         fig.tight_layout()
 
     if shared_legend:
         handles, labels = axes[0].get_legend_handles_labels()
-        legend = fig.legend(handles, labels, loc=legend_location, fontsize="small")
+        fig_legend = fig.legend(handles, labels, loc=legend_location, fontsize="small")
         if tight_layout:
             # Make room for the legend next to the plots
-            width = legend.get_window_extent().width / fig.bbox.width + 0.02
+            width = fig_legend.get_window_extent().width / fig.bbox.width + 0.02
             if "right" in legend_location:
                 fig.tight_layout(rect=(0, 0, 1 - width, 1))
             elif "left" in legend_location:

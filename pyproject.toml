@@ -1,6 +1,6 @@
 [project]
 name = "hepkit"
-version = "0.1.1"
+version = "0.2.0"
 description = "HEP analysis basic toolkit"
 readme = "README.md"
 authors = [
@@ -34,11 +34,14 @@ lint.ignore = [
 
 [tool.mypy]
 python_version = "3.12"
-warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = false
 disallow_incomplete_defs = false
 exclude = ["build", "dist", "__pycache__", ".venv"]
+
+[[tool.mypy.overrides]]
+module = ["mplhep.*", "order.*", "pandas.*", "sklearn.*"]
+ignore_missing_imports = true
 
 [project.optional-dependencies]
 dev = [

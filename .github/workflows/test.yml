@@ -27,6 +27,9 @@ jobs:
       - name: Run Ruff Format Check
         run: uv run ruff format --check .
 
+      - name: Run mypy
+        run: uv run mypy src
+
   test:
     needs: lint
     runs-on: ubuntu-latest

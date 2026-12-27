@@ -109,8 +109,8 @@ def create_multiplot_layout(
         nrows = math.ceil(n_plots / ncols)
 
     figsize = (ncols * figsize_per_plot[0], nrows * figsize_per_plot[1])
-    fig, axes = plt.subplots(nrows, ncols, figsize=figsize, squeeze=False)
-    axes = list(axes.flat)
+    fig, grid = plt.subplots(nrows, ncols, figsize=figsize, squeeze=False)
+    axes = list(grid.flat)
 
     # Hide unused axes
     for ax in axes[n_plots:]:
@@ -141,7 +141,7 @@ def get_color_palette(name: str = "default", n_colors: int = 6) -> list[str]:
         raise ValueError(f"Unknown palette: {name}. Choose from: {', '.join(palettes)}")
 
     palette = palettes[name]
-    extra = [to_hex(c) for c in plt.get_cmap("tab10").colors]
+    extra = [to_hex(c) for c in plt.get_cmap("tab10")(range(10))]
     palette += [color for color in extra if color not in palette]
 
     return list(islice(cycle(palette), n_colors))
