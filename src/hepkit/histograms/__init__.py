@@ -6,6 +6,7 @@ from .building import (
     quick_hist1d,
 )
 from .comparisons import multi_hist1d_comparison, plot_hist1d_comparison
+from .data_mc import calculate_pull, calculate_ratio, plot_data_mc
 from .plotting import (
     plot_hist1d,
     plot_hist1d_filled,
@@ -25,4 +26,7 @@ __all__ = [
     "plot_hist1d_with_errors",
     "plot_hist1d_comparison",
     "multi_hist1d_comparison",
+    "calculate_ratio",
+    "calculate_pull",
+    "plot_data_mc",
 ]
