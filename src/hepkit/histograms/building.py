@@ -44,7 +44,7 @@ def axis_from_var(
 
 
 def histogram_from_axes(
-    axes: Sequence[hist.axis.AxesMixin],
+    axes: Sequence[hist.axis.AxisProtocol],
     name: str,
     storage: hist.storage.Storage | None = None,
 ) -> Hist:
