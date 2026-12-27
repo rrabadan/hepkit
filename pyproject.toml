@@ -47,3 +47,6 @@ dev = [
     "mypy>=1.9.0",
     "pytest>=8.0.0",
 ]
+root = [
+    "uproot>=5.3",
+]
