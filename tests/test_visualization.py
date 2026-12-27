@@ -1,10 +1,24 @@
+import matplotlib.pyplot as plt
 import numpy as np
+import pandas as pd
 import pytest
 from sklearn.datasets import make_classification
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 
-from hepkit.classification.visualization import plot_feature_importance, plot_roc_auc
+from hepkit.classification.visualization import (
+    plot_correlations,
+    plot_feature_importance,
+    plot_learning_curve,
+    plot_roc_auc,
+    plot_train_test_response,
+)
+
+
+@pytest.fixture(autouse=True)
+def close_figures():
+    yield
+    plt.close("all")
 
 
 class TestPlotRocAuc:
@@ -71,6 +85,21 @@ class TestPlotRocAuc:
         y_true, y_scores = sample_data
         with pytest.raises(ValueError, match="Unknown style"):
             plot_roc_auc(y_true, y_scores, style="invalid")
+
+    def test_plain_lists_are_one_curve(self):
+        fig = plot_roc_auc([0, 1, 0, 1], [0.1, 0.9, 0.2, 0.8])
+        assert len(fig.axes[0].lines) == 2  # Curve and no-skill line
+
+    def test_models_sharing_labels(self, sample_data):
+        y_true, y_scores = sample_data
+        fig = plot_roc_auc(y_true, [y_scores, 1 - y_scores], labels=["a", "b"])
+        texts = [text.get_text() for text in fig.axes[0].get_legend().get_texts()]
+        assert [text[:8] for text in texts] == ["a (AUC =", "b (AUC ="]
+
+    def test_label_mismatch_raises_error(self, sample_data):
+        y_true, y_scores = sample_data
+        with pytest.raises(ValueError, match="same length"):
+            plot_roc_auc(y_true, [y_scores, y_scores], labels=["a"])
 
 
 class TestPlotFeatureImportance:
@@ -157,3 +186,60 @@ class TestPlotFeatureImportance:
             ValueError, match="Model does not have feature_importances_ or coef_ attribute"
         ):
             plot_feature_importance(model)
+
+
+def test_plot_correlations_labels():
+    df = pd.DataFrame(np.random.default_rng(0).normal(size=(50, 3)), columns=list("abc"))
+    ax = plot_correlations(df, columns=["a", "c"]).axes[0]
+    for axis in (ax.xaxis, ax.yaxis):
+        assert [tick.get_text() for tick in axis.get_ticklabels()] == ["a", "c"]
+        np.testing.assert_array_equal(axis.get_ticklocs(), [0.5, 1.5])
+
+
+def test_train_test_response_uncertainties():
+    """Unbalanced samples: each class has errors from its own number of events."""
+
+    class Identity:
+        def predict_proba(self, X):
+            return np.column_stack([1 - X[:, 0], X[:, 0]])
+
+    X = np.random.default_rng(0).uniform(size=(1100, 1))
+    y = np.repeat([1, 0], [100, 1000])
+    ax = plot_train_test_response(Identity(), X, y, X, y, bins=5).axes[0]
+
+    for container, n_events in zip(ax.containers, (100, 1000), strict=True):
+        points, _, (bars,) = container
+        density = points.get_ydata()
+        errors = np.array([(top - bottom) / 2 for (_, bottom), (_, top) in bars.get_segments()])
+        width = np.diff(points.get_xdata())[0]
+        np.testing.assert_allclose(errors, np.sqrt(density / (n_events * width)))
+
+
+class TestPlotLearningCurve:
+    LOSS = [0.7, 0.4, 0.5]
+
+    @staticmethod
+    def curves(fig):
+        return {line.get_label(): list(line.get_ydata()) for line in fig.axes[0].lines}
+
+    def test_catboost(self):
+        class Model:
+            def get_evals_result(self):
+                return {"learn": {"Logloss": [3, 2, 1]}, "validation": {"Logloss": [3, 1, 2]}}
+
+        curves = self.curves(plot_learning_curve(Model()))
+        assert curves == {"Validation": [3, 1, 2], "Training": [3, 2, 1]}
+
+    @pytest.mark.parametrize(
+        "train_key, val_key", [("validation_0", "validation_1"), ("training", "valid_1")]
+    )
+    def test_xgboost_and_lightgbm(self, train_key, val_key):
+        class Model:
+            evals_result_ = {train_key: {"logloss": [3, 2, 1]}, val_key: {"logloss": [3, 1, 2]}}
+
+        curves = self.curves(plot_learning_curve(Model()))
+        assert curves == {"Validation": [3, 1, 2], "Training": [3, 2, 1]}
+
+    def test_missing_metric(self):
+        with pytest.raises(ValueError, match="Available: \\['logloss'\\]"):
+            plot_learning_curve(None, val_metrics={"logloss": self.LOSS}, metric="auc")

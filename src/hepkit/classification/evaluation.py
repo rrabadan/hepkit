@@ -7,7 +7,7 @@ from sklearn.metrics import (
     roc_auc_score,
     roc_curve,
 )
-from sklearn.model_selection import StratifiedKFold, cross_val_score
+from sklearn.model_selection import cross_val_score
 
 
 def calculate_metrics(y_true, y_pred, y_prob=None):
@@ -38,25 +38,58 @@ def calculate_metrics(y_true, y_pred, y_prob=None):
     return metrics
 
 
-def calculate_hep_metrics(y_true, y_pred, y_proba=None, weights=None):
-    """Calculate HEP-specific metrics"""
+def calculate_hep_metrics(y_true, y_pred, y_proba=None, weights=None, threshold=0.5):
+    """
+    Calculate HEP-specific metrics, weighted if event weights are given.
+
+    Args:
+        y_true: True labels (1 for signal, 0 for background)
+        y_pred: Predicted labels
+        y_proba: Optional predicted signal probabilities, needed for the AUC and significance
+        weights: Optional event weights
+        threshold: Cut on y_proba used for the significance
+
+    Returns:
+        Dictionary with accuracy, signal_efficiency and background_rejection, plus auc and
+        significance if y_proba is given
+    """
+    y_true, y_pred = np.asarray(y_true), np.asarray(y_pred)
+    weights = np.ones(len(y_true)) if weights is None else np.asarray(weights)
+    signal, background = y_true == 1, y_true == 0
+
     metrics = {
-        "accuracy": accuracy_score(y_true, y_pred),
-        "signal_efficiency": np.sum((y_true == 1) & (y_pred == 1)) / np.sum(y_true == 1),
-        "background_rejection": 1 - np.sum((y_true == 0) & (y_pred == 1)) / np.sum(y_true == 0),
+        "accuracy": accuracy_score(y_true, y_pred, sample_weight=weights),
+        "signal_efficiency": np.average(y_pred[signal] == 1, weights=weights[signal]),
+        "background_rejection": np.average(y_pred[background] != 1, weights=weights[background]),
     }
 
     if y_proba is not None:
-        metrics["auc"] = roc_auc_score(y_true, y_proba)
-        metrics["significance"] = calculate_significance(y_true, y_proba, weights)
+        metrics["auc"] = roc_auc_score(y_true, y_proba, sample_weight=weights)
+        metrics["significance"] = calculate_significance(y_true, y_proba, weights, threshold)
 
     return metrics
 
 
 def calculate_significance(y_true, y_proba, weights=None, threshold=0.5):
-    """Calculate significance S/sqrt(B) for given threshold"""
-    # Implementation here
-    pass
+    """
+    Calculate the significance S/sqrt(B) of the events with y_proba >= threshold.
+
+    S and B are the sums of weights of the selected signal and background. Without weights they
+    are the event counts of the sample, so the result depends on its size and composition: use
+    weights normalized to the expected yields to get a physical significance.
+
+    Returns:
+        The significance: infinite if only signal is selected, and NaN if nothing is
+    """
+    y_true = np.asarray(y_true)
+    weights = np.ones(len(y_true)) if weights is None else np.asarray(weights)
+    selected = np.asarray(y_proba) >= threshold
+
+    s = weights[selected & (y_true == 1)].sum()
+    b = weights[selected & (y_true == 0)].sum()
+    if b > 0:
+        return float(s / np.sqrt(b))
+    return float("inf") if b == 0 and s > 0 else float("nan")
 
 
 def calculate_roc_curve(y_true, y_scores):
@@ -74,30 +107,12 @@ def cross_validate_model(model, X, y, cv=5, scoring="accuracy"):
         model (object): The machine learning model to be cross-validated.
         X (array-like): The input features.
         y (array-like): The target variable.
-        cv (int, optional): The number of folds for cross-validation. Default is 5.
+        cv (int or splitter, optional): The number of folds, or an sklearn splitter. Default is 5.
+            Folds are stratified by class for classifiers.
         scoring (str, optional): The scoring metric to evaluate the model performance. Default is 'accuracy'.
 
     Returns:
         float: The mean score of the model across all folds.
     """
     scores = cross_val_score(model, X, y, cv=cv, scoring=scoring)
-    return np.mean(scores)
-
-
-def stratified_k_fold_cv(model, X, y, n_splits=5, scoring="accuracy"):
-    """
-    Perform stratified k-fold cross-validation on a given model.
-
-    Parameters:
-    - model: The machine learning model to be evaluated.
-    - X: The feature matrix.
-    - y: The target variable.
-    - n_splits: The number of folds. Default is 5.
-    - scoring: The scoring metric to be used. Default is 'accuracy'.
-
-    Returns:
-    - The mean score of the cross-validation.
-    """
-    skf = StratifiedKFold(n_splits=n_splits)
-    scores = cross_val_score(model, X, y, cv=skf, scoring=scoring)
-    return np.mean(scores)
+    return float(np.mean(scores))
