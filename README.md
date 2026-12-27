@@ -108,15 +108,23 @@ bkg_hists = {var.name: hist1d_from_var(var, bkg_df) for var in variables}
 fig, axes = multi_hist1d_comparison([sig_hists, bkg_hists], legends=["Signal", "Background"])
 ```
 
-Compare data with stacked simulation, with a ratio or pull panel:
+Add a panel with the ratio or pull of each histogram to the first one:
 
 ```python
-from hepkit.histograms import plot_data_mc
+fig, axes = multi_hist1d_comparison(
+    [sig_hists, bkg_hists], legends=["Signal", "Background"], panel="ratio"
+)
+```
+
+Or make a data/MC plot, comparing data with stacked samples:
+
+```python
+from hepkit.histograms import plot_stack_comparison
 
 data_hist = hist1d_from_var(eta, pd.concat([sig_df, bkg_df]))
-mc_hists = {"Background": bkg_hists["lep1_eta"], "Signal": sig_hists["lep1_eta"]}
+samples = {"Background": bkg_hists["lep1_eta"], "Signal": sig_hists["lep1_eta"]}
 
-fig, axes = plot_data_mc(data_hist, mc_hists, panel="pull")
+fig, axes = plot_stack_comparison(data_hist, samples, panel="ratio", panel_ylabel="Data / MC")
 ```
 
 ### Plotting and styles (`hepkit.plotting`)
