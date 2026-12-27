@@ -124,6 +124,25 @@ samples = {"Background": bkg_hists["lep1_eta"], "Signal": sig_hists["lep1_eta"]}
 fig, axes = plot_stack_comparison(data_hist, samples, panel="ratio", panel_ylabel="Data / MC")
 ```
 
+### Reweighting (`hepkit.reweighting`)
+
+Correct a simulated sample so that it reproduces the distributions of data. The weights are derived
+in N-dimensional bins of the variables, and can be applied to other samples.
+
+```python
+from hepkit.reweighting import HistReweighter, effective_sample_size
+
+pt = Var(name="lep1_pt", input_branches="lep1_pt", binning=[5, 20, 40, 70, 120, 200])
+control_data = apply_cuts(toy_data(5000, 50), cuts)  # Same selection as the simulation
+
+reweighter = HistReweighter(pt).fit(sig_df, control_data)
+weights = reweighter.predict_weights(sig_df)
+
+print(effective_sample_size(weights), "effective events out of", len(sig_df))
+```
+
+Use `sample_weight` and `target_weight` for weighted samples, such as data with sWeights.
+
 ### Plotting and styles (`hepkit.plotting`)
 
 Apply experiment-like styles, and create, save and close figures in one go.
