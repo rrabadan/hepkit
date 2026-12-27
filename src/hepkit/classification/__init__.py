@@ -6,6 +6,13 @@ from .evaluation import (
     calculate_significance,
     cross_validate_model,
 )
+from .kfold import assign_folds, predict_kfold, train_kfold
+from .optimization import (
+    best_threshold,
+    calculate_efficiency,
+    plot_threshold_scan,
+    scan_threshold,
+)
 from .preprocessing import ColumnSelector, VarInputTransformer, prepare_training_data
 from .visualization import (
     plot_correlations,
@@ -25,6 +32,13 @@ __all__ = [
     "calculate_significance",
     "calculate_roc_curve",
     "cross_validate_model",
+    "assign_folds",
+    "train_kfold",
+    "predict_kfold",
+    "calculate_efficiency",
+    "scan_threshold",
+    "best_threshold",
+    "plot_threshold_scan",
     "ColumnSelector",
     "VarInputTransformer",
     "prepare_training_data",

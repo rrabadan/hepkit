@@ -1,6 +1,6 @@
 [project]
 name = "hepkit"
-version = "0.2.0"
+version = "0.3.0"
 description = "HEP analysis basic toolkit"
 readme = "README.md"
 authors = [

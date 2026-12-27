@@ -7,10 +7,12 @@ Basic tools for High Energy Physics (HEP) analysis.
 Pin a version, since releases may change behaviour:
 
 ```bash
-pip install "hepkit @ git+https://github.com/rrabadan/hepkit.git@v0.2.0"
+pip install "hepkit @ git+https://github.com/rrabadan/hepkit.git@v0.3.0"
 ```
 
-`v0.2.0` assigns events to train and test sets differently from `v0.1.x`. Stay on `v0.1.1` to
+Use `"hepkit[root] @ git+..."` to read and write ROOT files, which needs `uproot`.
+
+Since `v0.2.0`, events are assigned to train and test sets differently from `v0.1.x`. Stay on `v0.1.1` to
 reproduce existing trainings.
 
 ## Usage
@@ -60,6 +62,37 @@ eta = Var(name="lep1_eta", label=r"$\eta$", input_branches="lep1_eta", binning=(
 array = pt_sum.compute_array(sig_df)
 ```
 
+### Cuts (`hepkit.selection`)
+
+Name the cuts, combine them with `&`, `|` and `~`, and see what each of them removes.
+
+```python
+from hepkit import Cut, apply_cuts, cutflow
+
+cuts = [
+    Cut("pt", "lep1_pt > 5 and lep2_pt > 5"),
+    Cut("eta", "2 < lep1_eta < 4.5") & ~Cut("overlap", "2.9 < lep1_eta < 2.95"),
+]
+
+print(cutflow(sig_df, cuts))
+sig_df, bkg_df = apply_cuts(sig_df, cuts), apply_cuts(bkg_df, cuts)
+```
+
+### ROOT files (`hepkit.io`)
+
+Load only the branches needed by the variables and cuts. The files are read in chunks, so only the
+selected entries need to fit in memory.
+
+```python
+from hepkit.io import load_root, save_root
+
+save_root(bkg_df, "ntuples/background.root", tree="DecayTree")
+
+loaded = load_root(
+    "ntuples/*.root", "DecayTree", variables=[pt_sum, eta], cuts=cuts, branches=["eventNumber"]
+)
+```
+
 ### Histograms (`hepkit.histograms`)
 
 Create, fill and compare `hist` histograms directly from `Var` objects. Entries outside the range
@@ -73,6 +106,17 @@ sig_hists = {var.name: hist1d_from_var(var, sig_df) for var in variables}
 bkg_hists = {var.name: hist1d_from_var(var, bkg_df) for var in variables}
 
 fig, axes = multi_hist1d_comparison([sig_hists, bkg_hists], legends=["Signal", "Background"])
+```
+
+Compare data with stacked simulation, with a ratio or pull panel:
+
+```python
+from hepkit.histograms import plot_data_mc
+
+data_hist = hist1d_from_var(eta, pd.concat([sig_df, bkg_df]))
+mc_hists = {"Background": bkg_hists["lep1_eta"], "Signal": sig_hists["lep1_eta"]}
+
+fig, axes = plot_data_mc(data_hist, mc_hists, panel="pull")
 ```
 
 ### Plotting and styles (`hepkit.plotting`)
@@ -128,6 +172,29 @@ metrics = calculate_hep_metrics(y_test, y_proba > 0.5, y_proba)
 plot_roc_auc(y_test, y_proba, style="rejection")
 plot_train_test_response(clf, X_train, y_train, X_test, y_test)  # Check for overtraining
 plot_correlations(X_train)
+```
+
+Find the best cut on the score, given the yields expected before the cut:
+
+```python
+from hepkit.classification import best_threshold, plot_threshold_scan, scan_threshold
+
+scan = scan_threshold(y_test, y_proba, n_signal=200, n_background=5000)
+cut = best_threshold(scan, "punzi")["threshold"]
+plot_threshold_scan(scan, "punzi")
+```
+
+Or use k-folding to score every event with a model that was not trained on it:
+
+```python
+from hepkit.classification import assign_folds, predict_kfold, train_kfold
+
+ids = ["runNumber", "eventNumber", "candNumber"]
+X, y = data.drop(columns=[*ids, "label"]), data["label"]
+
+folds = assign_folds(data, n_folds=5)
+models = train_kfold(HistGradientBoostingClassifier(max_iter=20), X, y, folds)
+scores = predict_kfold(models, X, folds)
 ```
 
 ## Development
