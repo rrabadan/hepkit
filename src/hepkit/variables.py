@@ -1,8 +1,9 @@
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import numpy as np
 import order as od
+import pandas as pd
 
 
 class Var(od.Variable):
@@ -13,7 +14,9 @@ class Var(od.Variable):
         description: Optional description of the variable
         label: Optional Human-readable label for plotting
         input_branches: Optional Single branch name or list of input branch names
-        expression: Optional Function to transform the input data
+        expression: Optional transformation of the input data. Either a function taking the input
+            branches as arguments, in order, or a string such as "sqrt(px**2 + py**2)" written in
+            terms of the input branches.
         **kwargs: Additional arguments passed to od.Variable
     """
 
@@ -22,32 +25,17 @@ class Var(od.Variable):
         name: str,
         description: str | None = None,
         label: str | None = None,
-        input_branches: str | list[str] | None = None,
-        expression: Callable[[Any], Any] | None = None,
-        *args,
+        input_branches: str | Sequence[str] | None = None,
+        expression: Callable[..., Any] | str | None = None,
         **kwargs,
     ):
-        # Remove branch and expression from kwargs to avoid conflicts
-        kwargs.pop("input_branches", None)
-        kwargs.pop("description", None)
-        kwargs.pop("label", None)
-        kwargs.pop("expression", None)
-
-        super().__init__(name, *args, **kwargs)
+        super().__init__(name, expression=expression, **kwargs)
 
         self._description = description or name
         self._label = label or name
-
-        # Handle input branches assignment
-        if input_branches is None:
-            self._input_branches = []  # Default to empty list if no branches provided
-        elif isinstance(input_branches, str):
-            self._input_branches = [input_branches]  # Single branch as list
-        else:
-            self._input_branches = input_branches
-
-        # Handle expression assignment
-        self._expression = expression  # Leave as None if not provided
+        self._input_branches: list[str] = []
+        if input_branches:
+            self.input_branches = input_branches
 
     @property
     def description(self) -> str:
@@ -67,16 +55,16 @@ class Var(od.Variable):
         return self._input_branches.copy()  # Return copy to prevent external modification
 
     @input_branches.setter
-    def input_branches(self, branches: list[str] | str) -> None:
+    def input_branches(self, branches: Sequence[str] | str) -> None:
         """Set the input branches for this variable."""
         if not branches:
             raise ValueError("At least one branch name must be provided.")
         if isinstance(branches, str):
             self._input_branches = [branches]
-        elif isinstance(branches, list):
-            self._input_branches = list(set(branches))
+        elif isinstance(branches, list | tuple):
+            self._input_branches = list(branches)  # The order matches the expression arguments
         else:
-            raise TypeError("input_branches must be string or list")
+            raise TypeError("input_branches must be string, list or tuple")
 
     @property
     def has_input_branches(self) -> bool:
@@ -86,7 +74,7 @@ class Var(od.Variable):
     @property
     def is_computed(self) -> bool:
         """Check if this variable requires computation."""
-        return not isinstance(self.expression, str) or self._expression is not None
+        return self._expression is not None and self._expression not in self._input_branches
 
     def validate_branches(self, available_branches: list[str]) -> bool:
         """Check if all required branches are available."""
@@ -113,35 +101,34 @@ class Var(od.Variable):
             label=label or name.replace("_", " ").title(),
         )
 
-    def compute_from_branches(self, data: Any) -> np.ndarray:
+    def evaluate(self, data: Any) -> Any:
         """
-        Compute this variable's array from branches using its expression.
+        Evaluate the variable, keeping the array type of the data (e.g. a pandas Series).
 
         Args:
             data: Dictionary-like object containing branch data
 
-        Returns:
-            Computed numpy array
-
         Raises:
-            AttributeError: If variable doesn't have an expression
-            ValueError: If required branches are missing
-            RuntimeError: If transformation fails
+            ValueError: If required branches are missing or no branches defined
+            RuntimeError: If the expression fails
         """
+        self.validate_branches_exist(data)
 
-        # Check if we have an expression
-        if self._expression is None:
-            raise AttributeError(f"Variable '{self.name}' does not have an 'expression' attribute")
+        # Convert plain sequences so that expressions act on their elements
+        branches = {
+            b: np.asarray(data[b]) if isinstance(data[b], list | tuple) else data[b]
+            for b in self.input_branches
+        }
+
+        if not self.is_computed:
+            return branches[self._expression or self._input_branches[0]]
 
         try:
-            branch_data = [data[b] for b in self.input_branches]
-            if len(self.input_branches) == 1:
-                result = self._expression(branch_data[0])
-            else:
-                result = self._expression(*branch_data)
-            return np.asarray(result)
+            if isinstance(self._expression, str):
+                return pd.eval(self._expression, local_dict=branches, global_dict={})
+            return self._expression(*(branches[b] for b in self._input_branches))
         except Exception as e:
-            raise RuntimeError(f"Error computing variable '{self.name}': {e}") from None
+            raise RuntimeError(f"Error computing variable '{self.name}': {e}") from e
 
     def compute_array(self, data: Any) -> np.ndarray:
         """
@@ -157,18 +144,7 @@ class Var(od.Variable):
             ValueError: If required branches are missing or no branches defined
             RuntimeError: If transformation fails
         """
-        # Check if variable has input branches
-        if not self.has_input_branches:
-            raise ValueError(f"Variable '{self.name}' has no input branches defined")
-
-        # Validate branches exist
-        self.validate_branches_exist(data)
-
-        if self.is_computed:
-            # Use transformation
-            array = self.compute_from_branches(data)
-        else:
-            array = np.asarray(data[self.input_branches[0]])
+        array = np.asarray(self.evaluate(data))
 
         # Convert to int if variable is discrete
         if self.x_discrete:
@@ -219,28 +195,7 @@ def arrays_from_vars(
     data: Any,
 ) -> list[np.ndarray]:
     """Extract and transform data arrays from variables."""
-    if not variables:
-        return []
-
-    # Pre-filter data to only needed columns for performance
-    if hasattr(data, "columns"):  # pandas DataFrame
-        needed_cols = set()
-        for var in variables:
-            needed_cols.update(var.input_branches)
-        if needed_cols:
-            data_filtered = data[list(needed_cols)]
-        else:
-            data_filtered = data
-    else:
-        # For dict-like objects, keep as-is
-        data_filtered = data
-
-    data_arrays = []
-    for var in variables:
-        data_array = var.compute_array(data_filtered)
-        data_arrays.append(data_array)
-
-    return data_arrays
+    return [var.compute_array(data) for var in variables]
 
 
 def get_all_var_input_branches(variables: list[Var]) -> list[str]:
@@ -250,11 +205,6 @@ def get_all_var_input_branches(variables: list[Var]) -> list[str]:
         variables: List of Var instances
 
     Returns:
-        List of unique branch names
+        List of unique branch names, in order of first appearance
     """
-    branches = set()
-    for var in variables:
-        branches.update(var.input_branches)
-
-    # Filter out None values if they somehow get through
-    return [branch for branch in branches if branch is not None]
+    return list(dict.fromkeys(branch for var in variables for branch in var.input_branches))

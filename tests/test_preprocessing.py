@@ -1,6 +1,7 @@
 import numpy as np
 import pandas as pd
 import pytest
+from sklearn.base import clone
 
 from hepkit.classification.preprocessing import VarInputTransformer, prepare_training_data
 from hepkit.variables import Var
@@ -104,6 +105,26 @@ class TestVarInputTransformer:
         result = transformer.fit_transform(sample_data)
         # Should work without error, ignoring nonexistent cat var
         assert "feature1" in result.columns
+
+    def test_clone(self, sample_data, simple_vars):
+        """sklearn clones estimators in cross-validation and grid searches."""
+        transformer = VarInputTransformer(vars=simple_vars, cat_vars=["feature2"])
+        pd.testing.assert_frame_equal(
+            clone(transformer).fit_transform(sample_data), transformer.fit_transform(sample_data)
+        )
+
+    def test_keeps_index(self, sample_data):
+        """The index is kept even if the expression returns plain arrays."""
+        variables = [Var(name="f", input_branches="branch1", expression=lambda x: x.to_numpy())]
+        selected = sample_data[sample_data["branch1"] > 2]
+        result = VarInputTransformer(vars=variables).fit_transform(selected)
+        assert list(result.index) == list(selected.index)
+
+    def test_categorical_with_nan(self):
+        """Rows with NaN are dropped before casting to int."""
+        data = pd.DataFrame({"a": [1.0, np.nan, 3.0]})
+        transformer = VarInputTransformer([Var(name="a", input_branches="a")], cat_vars=["a"])
+        assert transformer.fit_transform(data)["a"].tolist() == [1, 3]
 
 
 class TestPrepareTrainingData:
@@ -257,3 +278,27 @@ class TestPrepareTrainingData:
 
         # Should have 5 rows (6 - 1 NaN)
         assert len(combined) == 5
+
+    @pytest.mark.parametrize("index", [[7, 3, 5], [0, 0, 1]])
+    def test_weights_and_ids_follow_rows(self, sig_data, bkg_data, input_vars, index):
+        """Selections and concatenations leave arbitrary, even duplicated, indices."""
+        sig_data = sig_data.astype({"branch1": float}).set_axis(index)
+        sig_data.iloc[1, 0] = np.nan
+        combined = prepare_training_data(
+            sig_data,
+            bkg_data,
+            input_vars,
+            input_vars,
+            sig_weights=np.array([0.1, 0.2, 0.3]),
+            bkg_weights=pd.Series([1.0, 2.0, 3.0], index=[5, 6, 7]),
+            id_columns=["runNumber"],
+        )
+        assert combined["weights"].tolist() == [0.1, 0.3, 1.0, 2.0, 3.0]
+        assert combined["runNumber"].tolist() == [100, 101, 102, 102, 103]
+
+    def test_inconsistent_weights(self, sig_data, bkg_data, input_vars):
+        args = (sig_data, bkg_data, input_vars, input_vars)
+        with pytest.raises(ValueError, match="both signal and background"):
+            prepare_training_data(*args, sig_weights=np.ones(3))
+        with pytest.raises(ValueError, match="2 signal weights for 3 rows"):
+            prepare_training_data(*args, sig_weights=np.ones(2), bkg_weights=np.ones(3))
