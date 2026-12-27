@@ -2,8 +2,10 @@ from collections.abc import Sequence
 
 import matplotlib.pyplot as plt
 from hist import Hist
+from mpl_toolkits.axes_grid1 import make_axes_locatable  # type: ignore[import-untyped]
 
 from ..plotting import create_multiplot_layout, get_color_palette
+from .panels import Panel, check_panel, draw_panel
 from .plotting import plot_hist1d
 
 
@@ -41,8 +43,12 @@ def plot_hist1d_comparison(
     normalize: bool = True,
     auto_ylim: bool = True,
     ylim_margin: float = 0.05,
+    panel: Panel | None = None,
+    reference: int = 0,
+    panel_ylim: tuple[float, float] | None = None,
+    panel_ylabel: str | None = None,
     **kwargs,
-) -> None:
+) -> plt.Axes | None:
     """
     Plot multiple histograms on the same axes for comparison.
 
@@ -55,12 +61,24 @@ def plot_hist1d_comparison(
         normalize: Whether to normalize histograms to density (default: True)
         auto_ylim: Automatically set the y-axis top limit (default: True)
         ylim_margin: Margin factor for y-axis top limit (default: 0.05)
+        panel: Add a panel below with the "ratio" of the histograms to the reference, or the
+            "pull", (histogram - reference) / uncertainty. It takes part of the space of ax. The
+            histograms must be independent and have the same binning.
+        reference: Position in hists of the reference of the panel (default: the first one)
+        panel_ylim: Y-axis limits of the panel (default: (0.5, 1.5) for the ratio, and symmetric
+            limits containing all points for the pull)
+        panel_ylabel: Y-axis label of the panel (default: "Ratio" or "Pull")
         **kwargs: Additional arguments passed to plot_hist1d
 
+    Returns:
+        Axes of the panel, or None without panel
+
     Raises:
-        ValueError: If input lists have different lengths or are empty
+        ValueError: If input lists have different lengths or are empty, or if the histograms
+            cannot be compared in a panel
     """
     histtypes, colors = _default_styles(hists, legends, histtypes, colors)
+    check_panel(panel)
 
     for h, legend, histtype, color in zip(hists, legends, histtypes, colors, strict=True):
         plot_hist1d(
@@ -78,6 +96,30 @@ def plot_hist1d_comparison(
 
     if any(legends):
         ax.legend(loc="best", fontsize="small", frameon=False)
+
+    if panel is None:
+        return None
+
+    if normalize:
+        if not all(h.values().sum() > 0 for h in hists):
+            raise ValueError("Cannot normalize histograms without entries for the panel")
+        hists = [h * (1 / h.values().sum()) for h in hists]
+    others = [i for i in range(len(hists)) if i != range(len(hists))[reference]]
+
+    panel_ax = make_axes_locatable(ax).append_axes("bottom", size="35%", pad=0.08, sharex=ax)
+    draw_panel(
+        panel_ax,
+        panel,
+        [hists[i] for i in others],
+        hists[reference],
+        [colors[i] for i in others],
+        panel_ylim,
+        panel_ylabel,
+    )
+    panel_ax.set_xlabel(ax.get_xlabel())
+    ax.set_xlabel("")
+    ax.tick_params(axis="x", which="both", labelbottom=False)
+    return panel_ax
 
 
 def multi_hist1d_comparison(
@@ -109,7 +151,7 @@ def multi_hist1d_comparison(
         legend_location: Matplotlib location of the shared legend (default: "upper right")
         tight_layout: Apply tight layout (default: True)
         subplot_titles: Show titles on subplots (default: True)
-        **kwargs: Additional arguments passed to plot_hist1d_comparison
+        **kwargs: Additional arguments passed to plot_hist1d_comparison, such as panel
 
     Returns:
         Tuple of (figure, list of axes)

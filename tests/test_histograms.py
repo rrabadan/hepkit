@@ -156,3 +156,48 @@ def test_multi_hist1d_comparison_defaults(ax):
     assert len(axes) == 4
     legend = fig.legends[0].get_window_extent()
     assert all(not axis.get_window_extent().overlaps(legend) for axis in axes)
+
+
+@pytest.fixture
+def pair():
+    """Same shape in the first two bins, with four times more entries in the second one."""
+    first = quick_hist1d(np.repeat([0.5, 1.5], [100, 300]), "x", "label", 2, (0, 2))
+    second = quick_hist1d(np.repeat([0.5, 1.5], [800, 800]), "x", "label", 2, (0, 2))
+    return first, second
+
+
+@pytest.mark.parametrize(
+    "normalize, reference, expected",
+    [(False, 0, [8, 8 / 3]), (True, 0, [2, 2 / 3]), (True, 1, [0.5, 1.5]), (True, -1, [0.5, 1.5])],
+)
+def test_comparison_ratio_panel(ax, pair, normalize, reference, expected):
+    panel_ax = plot_hist1d_comparison(
+        pair, ["a", "b"], ax, normalize=normalize, panel="ratio", reference=reference
+    )
+    (points,) = panel_ax.containers
+    np.testing.assert_allclose(points[0].get_ydata(), expected)
+    assert (ax.get_xlabel(), panel_ax.get_xlabel()) == ("", "label")
+    assert panel_ax.get_xlim() == ax.get_xlim()
+
+
+def test_comparison_pull_panel(ax, pair):
+    panel_ax = plot_hist1d_comparison(pair, ["a", "b"], ax, normalize=False, panel="pull")
+    pull = panel_ax.patches[0].get_data().values
+    np.testing.assert_allclose(pull, [700 / np.sqrt(900), 500 / np.sqrt(1100)])
+
+
+def test_comparison_panel_errors(ax, pair):
+    other = quick_hist1d(np.ones(5), "x", "x", 3, (0, 2))
+    with pytest.raises(ValueError, match="Unknown panel"):
+        plot_hist1d_comparison(pair, ["a", "b"], ax, panel="nope")
+    with pytest.raises(ValueError, match="different binnings"):
+        plot_hist1d_comparison([pair[0], other], ["a", "b"], ax, panel="ratio")
+    assert plot_hist1d_comparison([pair[0], other], ["a", "b"], ax) is None
+
+
+def test_multi_comparison_with_panels(ax, pair):
+    hists = [{"p": h, "q": h, "r": h} for h in pair]
+    fig, axes = multi_hist1d_comparison(hists, ["a", "b"], panel="ratio")
+    fig.canvas.draw()
+    assert len(axes) == 3
+    assert sum(axis.get_ylabel() == "Ratio" for axis in fig.axes) == 3
