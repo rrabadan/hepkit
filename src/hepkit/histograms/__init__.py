@@ -1,5 +1,4 @@
 from .building import (
-    _process_weight,
     axis_from_var,
     hist1d_from_var,
     hist_nd_from_vars,
@@ -8,7 +7,6 @@ from .building import (
 )
 from .comparisons import multi_hist1d_comparison, plot_hist1d_comparison
 from .plotting import (
-    _add_stats_box,
     plot_hist1d,
     plot_hist1d_filled,
     plot_hist1d_outline,
@@ -21,9 +19,7 @@ __all__ = [
     "hist1d_from_var",
     "hist_nd_from_vars",
     "quick_hist1d",
-    "_process_weight",
     "plot_hist1d",
-    "_add_stats_box",
     "plot_hist1d_filled",
     "plot_hist1d_outline",
     "plot_hist1d_with_errors",
